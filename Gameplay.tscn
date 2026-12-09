@@ -231,6 +231,14 @@ offset_top = 225.0
 offset_right = 330.0
 offset_bottom = 250.0
 
+[node name="TimeEstimate" type="Label" parent="CanvasLayer/HUDPanel"]
+offset_left = 15.0
+offset_top = 249.0
+offset_right = 330.0
+offset_bottom = 270.0
+theme_override_colors/font_color = Color(0.58, 0.84, 0.81, 1)
+theme_override_font_sizes/font_size = 14
+
 [node name="ValvePanel" type="Panel" parent="CanvasLayer"]
 offset_left = 900.0
 offset_top = 80.0

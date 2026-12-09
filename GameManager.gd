@@ -31,6 +31,16 @@ var shift_rep_start := 0.5
 var mission_count := 0
 var decorations := 0
 
+# O estado da estação atravessa o fechamento de um turno.
+var station_dust := 0
+var orbit_role := ""
+var orbit_seconds := 0.0
+var diverted_role := ""
+
+func clear_orbit() -> void:
+	orbit_role = ""
+	orbit_seconds = 0.0
+
 func goal() -> int:
 	return mini(shift_number + 2, 5)
 
@@ -109,6 +119,9 @@ func reset_game() -> void:
 	tutorial_done = false
 	shift_number = 1
 	decorations = 0
+	station_dust = 0
+	clear_orbit()
+	diverted_role = ""
 	clear_shift()
 	save_game()
 
@@ -141,7 +154,7 @@ func register_success(streak: int, earned: int, grade: String) -> void:
 	match shift_number % 3:
 		1: mission_count = shift_precise
 		2:
-			if (shift_served + shift_number - 1) % 3 == 0:
+			if active_service.get("role", "") == "Cargueiro":
 				mission_count += 1
 		0: mission_count = maxi(mission_count, streak)
 	record_service(earned)
@@ -174,6 +187,10 @@ func save_game() -> void:
 	config.set_value("stats", "best_streak", best_streak)
 	config.set_value("stats", "lifetime_credits", lifetime_credits)
 	config.set_value("stats", "last_result", last_result)
+	config.set_value("station", "dust", station_dust)
+	config.set_value("station", "orbit_role", orbit_role)
+	config.set_value("station", "orbit_seconds", orbit_seconds)
+	config.set_value("station", "diverted", diverted_role)
 	config.set_value("trial", "tutorial", tutorial_done)
 	config.set_value("trial", "mission", mission_count)
 	config.set_value("trial", "active", active_service)
@@ -198,6 +215,12 @@ func load_game() -> void:
 	lifetime_credits = maxi(0, int(config.get_value("stats", "lifetime_credits", 0)))
 	last_result = str(config.get_value("stats", "last_result", "Nenhum atendimento registrado"))
 
+	station_dust = int(config.get_value("station", "dust", 0)) & 7
+	orbit_role = str(config.get_value("station", "orbit_role", ""))
+	orbit_seconds = maxf(0.0, float(config.get_value("station", "orbit_seconds", 0.0)))
+	if orbit_role not in ["Cargueiro", "Resgate"] or orbit_seconds <= 0.0:
+		clear_orbit()
+	diverted_role = str(config.get_value("station", "diverted", ""))
 	mission_count = int(config.get_value("trial", "mission", 0))
 	tutorial_done = bool(config.get_value("trial", "tutorial", false))
 	active_service = config.get_value("trial", "active", {})

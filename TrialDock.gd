@@ -17,6 +17,9 @@ var purge_x := 0.0
 const GUST_DURATION := 6.0
 const DOOR_CLOSE_TIME := 1.8
 const DOOR_OPEN_TIME := 1.6
+const ORBIT_WINDOWS := {"Cargueiro": 80.0, "Resgate": 30.0}
+const CALL_SIGNS := {"Cargueiro": "Atlas-7", "Resgate": "Samar-2"}
+var choosing_landing := false
 var gate := ""
 var gate_age := 0.0
 var radar: Panel
@@ -143,16 +146,11 @@ func spawn_new_ship() -> void:
 	result_hold = 0.0
 	result_notes = ""
 	role = CLASSES[(GameManager.shift_served + GameManager.shift_number - 1) % CLASSES.size()]
-	ratio_tolerance = 1.0 if role == "Pesquisa" else 2.0
+	if not training and arrivals == 4:
+		role = "Pesquisa"
+	choosing_landing = false
+	configure_role(role)
 	incident = ""
-	match role:
-		"Cargueiro":
-			target_volume = 350.0
-		"Resgate":
-			target_volume = 150.0
-			max_time = 30.0
-		"Pesquisa":
-			target_volume = 200.0
 	if arrivals == 2:
 		incident = "Filtro com poeira"
 	elif arrivals == 5:
@@ -172,13 +170,13 @@ func spawn_new_ship() -> void:
 		special_contract = false
 	requires_fine_finish = role == "Pesquisa"
 	time_left = max_time
-	dust_zones = 7 if incident == "Filtro com poeira" else 0
+	dust_zones = GameManager.station_dust
 	collar = -2 if incident == "Pressão oscilante" else 0
 	weather_age = 0.0
 	gate = "forecast" if incident == "Filtro com poeira" else ""
 	gate_age = 0.0
-	if gate == "forecast":
-		dust_zones = 0
+	if dust_zones > 0:
+		weather_age = 4.0
 	purge = 0.0
 	job = ""
 	serviced = false
@@ -202,6 +200,13 @@ func spawn_new_ship() -> void:
 		restore_service(GameManager.active_service)
 	elif preview != "":
 		$Player.position = HATCH
+	elif not training:
+		if not GameManager.orbit_role.is_empty():
+			authorize_ship(GameManager.orbit_role, GameManager.orbit_seconds)
+			GameManager.clear_orbit()
+		elif arrivals in [2, GameManager.SHIFT_SIZE]:
+			choosing_landing = true
+			GameManager.diverted_role = ""
 	if training and current_state == ShipState.APPROACHING:
 		aria_talk("A primeira nave da fila pediu 100 UF. Vamos conferir a mistura antes de abrir a válvula.")
 	elif current_state in [ShipState.WAITING,ShipState.REFUELING] and not training:
@@ -216,6 +221,58 @@ func spawn_new_ship() -> void:
 	update_radar()
 	remember_service()
 
+func configure_role(next_role: String) -> void:
+	role = next_role
+	requires_fine_finish = role == "Pesquisa"
+	ratio_tolerance = 1.0 if requires_fine_finish else 2.0
+	match role:
+		"Cargueiro":
+			target_volume = 350.0
+		"Resgate":
+			target_volume = 150.0
+			max_time = 30.0
+		"Pesquisa":
+			target_volume = 200.0
+
+func authorize_ship(next_role: String, remaining: float) -> void:
+	configure_role(next_role)
+	ship_name = CALL_SIGNS[role]
+	max_time = ORBIT_WINDOWS[role]
+	time_left = remaining
+	tank_progress.max_value = target_volume
+
+func choose_landing(cargo_first: bool) -> void:
+	if not choosing_landing or gameplay_paused or report_open:
+		return
+	choosing_landing = false
+	var first := "Cargueiro" if cargo_first else "Resgate"
+	GameManager.orbit_role = "Resgate" if cargo_first else "Cargueiro"
+	GameManager.orbit_seconds = ORBIT_WINDOWS[GameManager.orbit_role]
+	authorize_ship(first, ORBIT_WINDOWS[first])
+	update_ship_hud()
+	refresh_extension_hud()
+	update_radar()
+	SoundManager.play_click()
+	remember_service()
+
+func orbit_status() -> String:
+	if not GameManager.orbit_role.is_empty():
+		return "%s em órbita · %d s restantes" % [CALL_SIGNS[GameManager.orbit_role], ceili(GameManager.orbit_seconds)]
+	if not GameManager.diverted_role.is_empty():
+		return "%s seguiu para a base de reserva." % CALL_SIGNS[GameManager.diverted_role]
+	return ""
+
+func advance_orbit(delta: float) -> void:
+	if GameManager.orbit_role.is_empty():
+		return
+	var previous := ceili(GameManager.orbit_seconds)
+	GameManager.orbit_seconds = maxf(0.0, GameManager.orbit_seconds - delta)
+	if GameManager.orbit_seconds == 0.0:
+		GameManager.diverted_role = GameManager.orbit_role
+		GameManager.clear_orbit()
+	if previous != ceili(GameManager.orbit_seconds):
+		refresh_extension_hud()
+
 func refresh_extension_hud() -> void:
 	if not is_instance_valid(extension_hud):
 		return
@@ -224,14 +281,19 @@ func refresh_extension_hud() -> void:
 	else:
 		var badge := "  •  ELITE" if special_contract else ""
 		extension_hud.text = "TURNO %d   ·   NAVE %d/%d   ·   %s%s\nMeta  %d/%d aprovadas    |    Missão  %d/%d %s" % [GameManager.shift_number, arrivals, GameManager.SHIFT_SIZE, role.to_upper(), badge, GameManager.shift_success, GameManager.goal(), GameManager.mission_count, GameManager.mission_goal(), GameManager.mission_label()]
+		var orbit := orbit_status()
+		if not orbit.is_empty():
+			extension_hud.text += "\n" + orbit
 	extension_hud.modulate = Color("ffd089") if special_contract else Color("85dcd3")
 
 func _process(delta: float) -> void:
 	tutorial_bubble.hide()
 	if training and current_state == ShipState.DEPARTING:
 		$CanvasLayer/AriaPanel.show()
-	if gameplay_paused or report_open:
+	if gameplay_paused or report_open or choosing_landing:
 		return
+	if gate == "closed":
+		advance_orbit(delta)
 	if gate in ["forecast", "closed"]:
 		advance_front(delta)
 		return
@@ -251,14 +313,15 @@ func _process(delta: float) -> void:
 		refresh_hose(delta)
 		result_hold -= delta
 		return
+	if current_state != ShipState.DEPARTING:
+		advance_orbit(delta)
 	var previous = current_state
 	flow_factor = 0.45 if fine_flow or training else 1.0
-	if not repaired:
-		if incident == "Filtro com poeira":
-			var blocked := zone_deposits()
-			flow_factor *= 1.0-0.15*(blocked.x+blocked.y+blocked.z)
-		elif incident == "Pressão oscilante":
-			flow_factor *= 1.0 + 0.5 * sin(service_clock * 2.0)
+	if dust_zones != 0:
+		var blocked := zone_deposits()
+		flow_factor *= 1.0 - 0.15 * (blocked.x + blocked.y + blocked.z)
+	if incident == "Pressão oscilante" and not repaired:
+		flow_factor *= 1.0 + 0.5 * sin(service_clock * 2.0)
 	super._process(delta)
 	refresh_hose(delta)
 	if report_open:
@@ -291,8 +354,8 @@ func contract_note() -> String:
 		return fault + " Abra a escotilha âmbar à direita da nave com F."
 	if incident == "Entrega urgente":
 		message += " A janela de partida fecha em 28 segundos."
-	elif incident != "" and not repaired:
-		message += " " + incident + ". Use F ao lado do filtro à direita para abrir a tampa."
+	if not filter_issue().is_empty():
+		message += " " + filter_issue() + ". Use F ao lado do filtro à direita para abrir a tampa."
 	return message
 
 func rack_in_reach() -> bool:
@@ -342,6 +405,14 @@ func refresh_instruments() -> void:
 	if not is_instance_valid(action_hint):
 		return
 	var at_dock: bool = current_state in [ShipState.WAITING, ShipState.REFUELING]
+	var eta: Label = $CanvasLayer/HUDPanel/TimeEstimate
+	var flow := effective_flow()
+	eta.text = ""
+	if at_dock and current_volume >= target_volume:
+		eta.text = "Volume solicitado atingido"
+	elif at_dock and flow > 0.0:
+		var seconds := (target_volume - current_volume) / flow
+		eta.text = "Tempo para a meta   ≈ %s s" % ("%.1f" % seconds).replace(".", ",")
 	pump_btn.disabled = not at_dock or not connected_hose
 	if is_pump_on:
 		pump_btn.text = "Parar bomba"
@@ -360,7 +431,7 @@ func refresh_instruments() -> void:
 			if flow_button.disabled:
 				flow_button.text = "Treino • vazão assistida"
 	$CanvasLayer/ValvePanel/RatioFeedbackLabel.visible = not two_dose_training
-	mixture_meter.update_readings(slider_a_val, delivered_a_percent(), current_volume, effective_flow(), training or GameManager.upgrade_helper_hud)
+	mixture_meter.update_readings(slider_a_val, delivered_a_percent(), current_volume, flow, training or GameManager.upgrade_helper_hud)
 	if current_state == ShipState.DEPARTING:
 		action_hint.text = ""
 	elif at_dock and service_pending():
@@ -371,8 +442,8 @@ func refresh_instruments() -> void:
 		action_hint.text = "BOCAL DA NAVE  ·  F para conectar a mangueira"
 	elif not connected_hose:
 		action_hint.text = "BOMBA  ·  F para pegar o bico no suporte à esquerda"
-	elif incident in ["Filtro com poeira", "Pressão oscilante"] and not repaired:
-		action_hint.text = incident.to_upper() + "  ·  F para inspecionar o filtro à direita"
+	elif not filter_issue().is_empty():
+		action_hint.text = filter_issue().to_upper() + "  ·  F para inspecionar o filtro à direita"
 	else:
 		action_hint.text = "Mangueira conectada  •  Circuito pronto"
 		if repaired:
@@ -446,10 +517,17 @@ func sync_filter() -> void:
 	if bench.visible:
 		bench.drawing.update_view(grit,broken,collar,bench_clock,purge,purge_x)
 
+func filter_issue() -> String:
+	if dust_zones != 0:
+		return "Filtro com poeira"
+	if incident == "Pressão oscilante" and not repaired:
+		return incident
+	return ""
+
 func open_filter() -> void:
 	if gameplay_paused or report_open or bench.visible:
 		return
-	bench.present(incident,repaired,dust_zones,collar)
+	bench.present(filter_issue(), filter_issue().is_empty(), dust_zones, collar)
 	bench.dragging = false
 	bench.last_zone = -1
 	bench.show()
@@ -468,15 +546,16 @@ func maintain(action: String, part: int) -> void:
 		$Player.process_mode = Node.PROCESS_MODE_INHERIT
 		SoundManager.set_pump_active(is_pump_on)
 		return
-	if repaired:
+	if filter_issue().is_empty():
 		return
-	if incident == "Filtro com poeira" and action == "brush" and part >= 0 and part <= 2:
+	if dust_zones != 0 and action == "brush" and part >= 0 and part <= 2:
 		if (dust_zones & (1 << part)) == 0:
 			return
 		dust_zones &= ~(1 << part)
 		purge = 1.0
 		purge_x = Assembly.CENTRES[part]
-		repaired = dust_zones == 0
+		GameManager.station_dust = dust_zones
+		repaired = dust_zones == 0 and incident != "Pressão oscilante"
 	elif incident == "Pressão oscilante" and action == "turn":
 		collar = clampi(collar+signi(part),-3,3)
 	elif incident == "Pressão oscilante" and action == "lock" and collar == 0:
@@ -489,7 +568,7 @@ func maintain(action: String, part: int) -> void:
 	else:
 		SoundManager.play_click()
 	sync_filter()
-	bench.present(incident,repaired,dust_zones,collar)
+	bench.present(filter_issue(), filter_issue().is_empty(), dust_zones, collar)
 	refresh_instruments()
 	remember_service()
 
@@ -508,6 +587,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if report_open or bench.visible or service.visible:
 		return
 	if not gameplay_paused and event is InputEventKey and event.pressed and not event.echo:
+		if choosing_landing and event.keycode != KEY_ESCAPE:
+			if event.keycode in [KEY_1, KEY_2]:
+				choose_landing(event.keycode == KEY_1)
+			get_viewport().set_input_as_handled()
+			return
 		if gate in ["forecast", "closed"] and event.keycode != KEY_ESCAPE:
 			if event.keycode in [KEY_1, KEY_2]:
 				choose_gate(event.keycode == KEY_1)
@@ -581,7 +665,12 @@ func validate_refuel() -> void:
 			result_notes += " A amostra exige vazão fina no fechamento."
 		update_hud_counters()
 	result_hold = 3.2
+	append_radio_call()
 	aria_talk(result_notes)
+
+func append_radio_call() -> void:
+	if not GameManager.orbit_role.is_empty():
+		result_notes += " Rádio: " + orbit_status() + "."
 
 func ship_failed(reason: String) -> void:
 	if current_state not in [ShipState.WAITING, ShipState.REFUELING]:
@@ -589,6 +678,7 @@ func ship_failed(reason: String) -> void:
 	super.ship_failed(reason)
 	result_notes = "%s Entregue %.1f de %.1f UF." % [reason, current_volume, target_volume]
 	result_hold = 3.2
+	append_radio_call()
 	aria_talk(result_notes)
 
 func toggle_pause() -> void:
@@ -603,6 +693,7 @@ func remember_service() -> void:
 	if report_open or current_state == ShipState.DEPARTING or GameManager.shift_served >= GameManager.SHIFT_SIZE:
 		return
 	GameManager.active_service = {
+		"choosing": choosing_landing, "role": role,
 		"name": ship_name, "origin": ship_origin, "a": comp_a_name, "b": comp_b_name,
 		"ratio_a": ratio_a, "ratio_b": ratio_b, "target": target_volume, "max_time": max_time,
 		"time": time_left, "volume": current_volume, "delivered_a": delivered_a_volume, "mix": slider_a_val, "state": current_state,
@@ -647,6 +738,8 @@ func restore_service(data: Dictionary) -> void:
 	serviced = data.get("serviced", false)
 	service_phase = clampi(int(data.get("service_phase", 0)), 0, service.Phase.READY)
 	service_dose = clampi(int(data.get("service_dose", 1)), 1, 12)
+	choosing_landing = data.get("choosing", false)
+	configure_role(data.get("role", role))
 	ship_name = data.name
 	ship_origin = data.origin
 	comp_a_name = data.a
@@ -675,7 +768,8 @@ func restore_service(data: Dictionary) -> void:
 		if gate == "protected":
 			incident = ""
 	repaired = data.repair
-	dust_zones = int(data.get("grit",7 if gate == "exposed" and not repaired else dust_zones)) & 7
+	dust_zones = int(data.get("grit", GameManager.station_dust)) & 7
+	GameManager.station_dust = dust_zones
 	collar = clampi(int(data.get("collar",0 if repaired else collar)),-3,3)
 	weather_age = maxf(0.0,float(data.get("weather_age", data.elapsed)))
 	two_dose_training = training and data.get("two_doses", false)
@@ -711,7 +805,7 @@ func show_report() -> void:
 	shade.add_child(panel)
 	panel.add_theme_stylebox_override("panel", ui_style(Color("122538"), Color("437180"), 16))
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	panel.size = Vector2(680, 462)
+	panel.size = Vector2(680, 510)
 	panel.position -= panel.size / 2.0
 	var mint := Color("84e4d4")
 	var pale := Color("ecf2f4")
@@ -725,9 +819,16 @@ func show_report() -> void:
 	pause_label(panel, goal_line, Rect2(34, 225, 615, 32), 19, mint)
 	var mission := "Missão concluída   +100 CR e insígnia da doca" if mission_met else "Missão opcional   %d/%d %s" % [GameManager.mission_count, GameManager.mission_goal(), GameManager.mission_label()]
 	pause_label(panel, mission, Rect2(34, 264, 615, 30), 18, Color("ffc47f"))
-	var next := pause_button(panel, "Iniciar turno %d" % (GameManager.shift_number + 1), Rect2(34, 357, 272, 54), true)
+	var blocked := int(bool(GameManager.station_dust & 1)) + int(bool(GameManager.station_dust & 2)) + int(bool(GameManager.station_dust & 4))
+	var handover := "Filtro limpo" if blocked == 0 else "Filtro com %d de 3 grades obstruídas" % blocked
+	var orbit := orbit_status()
+	if orbit.is_empty():
+		orbit = "Órbita livre"
+	pause_label(panel, "Passagem de turno", Rect2(34, 308, 610, 25), 17, mint)
+	pause_label(panel, handover + "\n" + orbit, Rect2(34, 340, 610, 56), 17, pale)
+	var next := pause_button(panel, "Iniciar turno %d" % (GameManager.shift_number + 1), Rect2(34, 413, 272, 54), true)
 	next.pressed.connect(_next_shift)
-	var menu := pause_button(panel, "Voltar ao menu", Rect2(327, 357, 315, 54))
+	var menu := pause_button(panel, "Voltar ao menu", Rect2(327, 413, 315, 54))
 	menu.pressed.connect(_pause_to_menu)
 	next.grab_focus()
 
@@ -839,23 +940,30 @@ func build_radar() -> void:
 	radar_note = pause_label(radar, "", Rect2(22, 47, 1160, 32), 18, Color("e0ebec"))
 	close_gate = pause_button(radar, "[1]  Fechar a doca", Rect2(22, 85, 286, 42), true)
 	allow_landing = pause_button(radar, "[2]  Liberar o pouso", Rect2(324, 85, 286, 42))
-	close_gate.pressed.connect(choose_gate.bind(true))
-	allow_landing.pressed.connect(choose_gate.bind(false))
+	close_gate.pressed.connect(radar_choice.bind(true))
+	allow_landing.pressed.connect(radar_choice.bind(false))
 	for button in [close_gate, allow_landing]:
 		button.focus_mode = Control.FOCUS_NONE
 
 func update_radar() -> void:
 	if not is_instance_valid(radar) or report_open:
 		return
-	var pending := gate in ["forecast", "closed"]
+	var pending := choosing_landing or gate in ["forecast", "closed"]
 	var showing := pending or (gate in ["exposed", "protected"] and gate_age < 4.0)
 	radar.visible = showing
-	close_gate.visible = gate == "forecast"
-	allow_landing.visible = gate == "forecast"
+	close_gate.visible = choosing_landing or gate == "forecast"
+	allow_landing.visible = close_gate.visible
+	close_gate.text = "[1]  Atlas-7 · Cargueiro" if choosing_landing else "[1]  Fechar a doca"
+	allow_landing.text = "[2]  Samar-2 · Resgate" if choosing_landing else "[2]  Liberar o pouso"
 	for item in [hud_panel, valve_panel, flow_button, extension_hud, shortcut_label, $CanvasLayer/TimerLabel]:
 		item.visible = not pending
 	$CanvasLayer/AriaPanel.visible = not showing
 	flight_label.hide()
+	if choosing_landing:
+		radar_title.text = "Radar · quem pousa primeiro? A outra nave aguarda em órbita."
+		radar_note.text = "Atlas-7: 350 UF · 80 s · 700 CR     |     Samar-2: 150 UF · 30 s · 300 CR"
+		$CanvasLayer/TimerLabel.text = "Aguardando autorização"
+		return
 	match gate:
 		"forecast":
 			radar_title.text = "Alerta de tempestade"
@@ -868,9 +976,15 @@ func update_radar() -> void:
 			radar_note.text = "A poeira entrou no filtro. Quando a nave atracar, use F ao lado dele para limpar as grades."
 		"protected":
 			radar_title.text = "A tempestade passou"
-			radar_note.text = "O filtro ficou limpo. Pouso autorizado."
+			radar_note.text = "Comporta protegida. Pouso autorizado."
 	if pending:
 		$CanvasLayer/TimerLabel.text = "Pouso em espera"
+
+func radar_choice(first: bool) -> void:
+	if choosing_landing:
+		choose_landing(first)
+	else:
+		choose_gate(first)
 
 func choose_gate(protect: bool) -> void:
 	if gameplay_paused or report_open or gate != "forecast":
@@ -881,6 +995,7 @@ func choose_gate(protect: bool) -> void:
 	else:
 		gate = "exposed"
 		dust_zones = 7
+		GameManager.station_dust = dust_zones
 		weather_age = 4.0
 		sync_filter()
 	SoundManager.play_click()

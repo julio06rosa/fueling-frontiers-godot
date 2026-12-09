@@ -1,5 +1,9 @@
 # Fueling Frontiers: Mars Station
 
+**Versão de teste do radar e da passagem de turno.** Para jogar esta versão, importe o `project.godot` desta branch na Godot 4.6.1 e pressione **F5**. O teste usa seu próprio salvamento. O download da versão 0.13.1 para Windows, mais abaixo, corresponde à edição oficial.
+
+Depois do treino e do primeiro contrato, o radar oferece dois pousos. Use **1** para autorizar o cargueiro ou **2** para autorizar o resgate. Enquanto a doca atende a nave escolhida, a outra consome sua janela em órbita. Se o prazo acabar, o piloto segue para a base de reserva. Durante o abastecimento, o manifesto estima quanto tempo falta para entregar o volume solicitado. O relatório do turno registra as grades do filtro que precisam de limpeza e a situação da fila.
+
 Uma nave pousa em Marte e pede 100 unidades de combustível, com três partes do componente A para uma do componente B. Na doca, você precisa conectar a mangueira, regular a mistura e decidir quando desligar a bomba. Em **Fueling Frontiers: Mars Station**, a matemática faz parte da operação de uma estação de abastecimento espacial.
 
 ![Partida de Fueling Frontiers com a nave atracada, a mangueira conectada e os painéis de mistura e volume durante o abastecimento.](docs/imagens/abastecimento.jpg)

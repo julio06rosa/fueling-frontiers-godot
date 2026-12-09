@@ -109,9 +109,94 @@ func executar():
     jogo.toggle_flow()
     jogo._process(0.05)
     conferir(is_equal_approx(jogo.mixture_meter.flow, dados.get_flow_rate() * 0.45), "Vazão fina reduz leitura e vibração")
+    await validar_radar()
     current_scene.free()
     root.get_node("SoundManager").queue_free()
     await create_timer(0.35).timeout
     if erros == 0:
         print("MISTURA_OK")
     quit(1 if erros > 0 else 0)
+
+func abrir_slot(concluidos: int, turno: int = 1):
+    current_scene.free()
+    dados.reset_game()
+    dados.tutorial_done = true
+    dados.shift_number = turno
+    dados.shift_served = concluidos
+    change_scene_to_file("res://Gameplay.tscn")
+    await scene_changed
+    jogo = current_scene
+    jogo.set_process(false)
+
+func recarregar_doca():
+    jogo.remember_service()
+    current_scene.free()
+    dados.load_game()
+    change_scene_to_file("res://Gameplay.tscn")
+    await scene_changed
+    jogo = current_scene
+    jogo.set_process(false)
+
+func validar_radar():
+    await abrir_slot(1, 2)
+    conferir(jogo.choosing_landing and jogo.radar.visible, "Segundo pouso aguarda autorização")
+    await recarregar_doca()
+    conferir(jogo.choosing_landing, "Retomar antes da escolha mantém as duas opções")
+    jogo.allow_landing.pressed.emit()
+    conferir(jogo.role == "Resgate" and jogo.target_volume == 150 and dados.orbit_role == "Cargueiro", "Prioridade de resgate reserva cargueiro")
+    jogo.close_gate.pressed.emit()
+    jogo._process(2)
+    var saldo: float = dados.orbit_seconds
+    conferir(is_equal_approx(saldo, 78), "Tempo de comporta fechada consome a janela orbital")
+    jogo.toggle_pause()
+    jogo._process(7)
+    conferir(is_equal_approx(dados.orbit_seconds, saldo), "Pausa congela o radar")
+    jogo.toggle_pause()
+    await recarregar_doca()
+    conferir(jogo.role == "Resgate" and jogo.gate == "closed" and is_equal_approx(dados.orbit_seconds, saldo), "Retomada preserva prioridade, tempo e comporta")
+    jogo._process(5)
+    jogo.current_state = jogo.ShipState.WAITING
+    jogo.ship_failed("Prazo")
+    jogo.spawn_new_ship()
+    conferir(jogo.role == "Cargueiro" and jogo.ship_name == "Atlas-7" and is_equal_approx(jogo.time_left, 73) and dados.orbit_role.is_empty(), "O cargueiro recebe a janela restante")
+    jogo.current_state = jogo.ShipState.WAITING
+    jogo.hose_state = jogo.Hose.LATCHED
+    jogo.job = ""
+    jogo.slider_a.value = float(jogo.ratio_a) * 100 / (jogo.ratio_a + jogo.ratio_b)
+    jogo._on_pump_pressed()
+    jogo._process(5.75)
+    var previsao = jogo.get_node("CanvasLayer/HUDPanel/TimeEstimate")
+    conferir(previsao.text.ends_with("3,0 s"), "Faltando 120 UF a 40 UF/s, previsão de três segundos")
+    jogo.dust_zones = 7
+    jogo.weather_age = 5
+    jogo._process(0)
+    conferir(previsao.text.ends_with("5,5 s"), "Filtro obstruído altera a previsão a 22 UF/s")
+    jogo.dust_zones = 0
+    jogo._process(3.0)
+    jogo._on_pump_pressed()
+    conferir(dados.mission_count == 1, "Missão de cargueiro usa a classe realmente atendida")
+
+    await abrir_slot(1)
+    jogo.close_gate.pressed.emit()
+    jogo.choose_gate(false)
+    jogo.current_state = jogo.ShipState.WAITING
+    jogo._process(31)
+    conferir(dados.orbit_role.is_empty() and dados.diverted_role == "Resgate", "Resgate com janela vencida desvia para a base de reserva")
+    await abrir_slot(5)
+    jogo.allow_landing.pressed.emit()
+    jogo.current_state = jogo.ShipState.WAITING
+    jogo.dust_zones = 7
+    jogo.open_filter()
+    jogo.maintain("brush", 1)
+    jogo.maintain("close", 0)
+    jogo._process(3)
+    jogo.ship_failed("Prazo")
+    jogo.spawn_new_ship()
+    conferir(jogo.report_open and dados.station_dust == 5 and dados.orbit_role == "Cargueiro", "Boletim preserva filtro parcialmente limpo e nave em órbita")
+    await recarregar_doca()
+    conferir(jogo.report_open, "Boletim volta ao reabrir um turno encerrado")
+    jogo._next_shift()
+    await scene_changed
+    jogo = current_scene
+    jogo.set_process(false)
+    conferir(jogo.role == "Cargueiro" and is_equal_approx(jogo.time_left, 77) and jogo.dust_zones == 5, "Turno seguinte herda o filtro e recebe a nave em espera")
