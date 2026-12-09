@@ -21,6 +21,7 @@ var time_left: float = 45.0
 
 # Refueling state
 var training: bool = false
+var two_dose_training := false
 var fine_flow := false
 var requires_fine_finish := false
 var flow_factor: float = 1.0
@@ -118,9 +119,11 @@ func _process(delta):
 				
 			if current_state == ShipState.REFUELING:
 				# Refueling logic
+				var first_dose := training and two_dose_training and current_volume < target_volume / 2.0
+				var limit := target_volume / 2.0 if first_dose else target_volume
 				var added_volume: float = GameManager.get_flow_rate() * flow_factor * delta
 				if training or GameManager.upgrade_auto_valve:
-					added_volume = clampf(added_volume, 0.0, maxf(0.0, target_volume - current_volume))
+					added_volume = clampf(added_volume, 0.0, maxf(0.0, limit - current_volume))
 				delivered_a_volume += added_volume * slider_a_val / 100.0
 				current_volume += added_volume
 				tank_progress.value = current_volume
@@ -128,7 +131,9 @@ func _process(delta):
 				# A válvula automática fecha exatamente no volume solicitado.
 				# IMPORTANTE: ao desligar a bomba normalmente, a validação já
 				# encerra o atendimento. Não executar uma segunda penalidade.
-				if not training and GameManager.upgrade_auto_valve and current_volume >= target_volume:
+				if first_dose and current_volume >= limit:
+					_on_pump_pressed()
+				elif not training and GameManager.upgrade_auto_valve and current_volume >= target_volume:
 					current_volume = target_volume
 					tank_progress.value = current_volume
 					_on_pump_pressed()
@@ -333,8 +338,6 @@ func _on_pump_pressed():
 			$Player.play_anim("interact")
 		if has_node("/root/SoundManager"):
 			SoundManager.set_pump_active(true)
-			# Set pitch based on upgrade speed
-			SoundManager.pump_pitch = 100.0 + (GameManager.upgrade_pump_speed * 30.0)
 	else:
 		current_state = ShipState.WAITING
 		pump_btn.text = "Ativar Bomba"

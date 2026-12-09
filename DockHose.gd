@@ -51,6 +51,11 @@ func update_hose(grip: Vector2, angle: float, held: bool, coupled: bool, show_ta
 		var t := i/16.0
 		line[i] = start.bezier_interpolate(start+Vector2(12,13),midpoint-Vector2(reach*0.16,0),midpoint,t)
 		line[16+i] = midpoint.bezier_interpolate(midpoint+Vector2(reach*0.19,0),end+Vector2(-cos(angle)*14,13),end,t)
+	if running:
+		var amplitude := clampf(flow * 0.036, 0.0, 2.6)
+		for i in range(1, line.size() - 1):
+			var along := float(i) / (line.size() - 1)
+			line[i].y += sin(3.0 * TAU * along - TAU * travel) * sin(PI * along) * amplitude
 	queue_redraw()
 
 func _draw() -> void:

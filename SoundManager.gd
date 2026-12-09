@@ -9,7 +9,7 @@ var pump_player: AudioStreamPlayer
 var sfx_player: AudioStreamPlayer
 
 var music_time: float = 0.0
-var pump_time: float = 0.0
+var pump_phase := 0.0
 
 var sfx_queue: Array = []
 var sfx_time: float = 0.0
@@ -95,14 +95,10 @@ func fill_pump_buffer():
 	while frames_to_fill > 0:
 		var val = 0.0
 		if is_pump_active:
-			# Motor hum: square wave + noise
-			var cycle = sin(pump_time * pump_pitch * 2.0 * PI)
-			var w = 1.0 if cycle > 0.0 else -1.0
-			var noise = randf_range(-1.0, 1.0) * 0.2
-			val = (w * 0.5 + noise) * 0.3
+			pump_phase = fmod(pump_phase + TAU * pump_pitch / 22050.0, TAU)
+			val = sin(pump_phase) * 0.13 + sin(2.0 * pump_phase) * 0.045
 		
 		pump_playback.push_frame(Vector2(val, val))
-		pump_time += 1.0 / 22050.0
 		frames_to_fill -= 1
 
 func fill_sfx_buffer():
@@ -173,6 +169,10 @@ func play_failure():
 
 func play_landing():
 	queue_sfx("noise", 100.0, 0.16)
+
+func set_pump_flow(flow: float) -> void:
+	is_pump_active = flow > 0.0
+	pump_pitch = 62.0 + clampf(flow, 0.0, 150.0) * 1.35
 
 func set_pump_active(active: bool):
 	is_pump_active = active

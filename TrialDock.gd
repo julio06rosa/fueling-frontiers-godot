@@ -44,6 +44,7 @@ var result_notes := ""
 var training_retry := ""
 var tutorial_bubble := preload("res://TutorialBubble.gd").new()
 var action_hint: Label
+@onready var mixture_meter = $CanvasLayer/ValvePanel/MixtureReadout
 var flow_button: Button
 var filter_bounds: Rect2
 const HATCH := Vector2(727, 447)
@@ -131,6 +132,7 @@ func spawn_new_ship() -> void:
 	successes = GameManager.shift_success
 	streak = GameManager.shift_streak
 	training = not GameManager.tutorial_done
+	two_dose_training = false
 	super.spawn_new_ship()
 	hose_state = Hose.STOWED
 	$Player.carrying_nozzle = false
@@ -245,8 +247,8 @@ func _process(delta: float) -> void:
 	sync_filter()
 	if bench.visible or service.visible:
 		return
-	refresh_hose(delta)
 	if current_state == ShipState.DEPARTING and result_hold > 0.0:
+		refresh_hose(delta)
 		result_hold -= delta
 		return
 	var previous = current_state
@@ -258,6 +260,7 @@ func _process(delta: float) -> void:
 		elif incident == "Pressão oscilante":
 			flow_factor *= 1.0 + 0.5 * sin(service_clock * 2.0)
 	super._process(delta)
+	refresh_hose(delta)
 	if report_open:
 		return
 	ship_visual.ship_class = role
@@ -313,6 +316,15 @@ func tutorial_prompt() -> void:
 			tutorial_bubble.present("carry", "3/8  Leve o bico até a nave", "Passe pela frente da bomba (↓). Leve o bico até a nave.", Rect2(485,548,315,108), socket_target)
 	elif not training_retry.is_empty() and not is_pump_on:
 		tutorial_bubble.present("retry", "Tanque de treino esvaziado", training_retry, Rect2(575,175,315,108), slider_a.get_global_rect())
+	elif two_dose_training:
+		var hint := "Ajuste A para 50% e ligue a bomba com Espaço."
+		if current_volume >= target_volume:
+			hint = "O tanque chegou a %.1f%% de A. Pressione Espaço para conferir a entrega." % delivered_a_percent()
+		elif is_pump_on:
+			hint = "Veja a entrada e a média no tanque enquanto o combustível passa."
+		elif current_volume >= target_volume / 2.0:
+			hint = "Agora ajuste A para 100% e pressione Espaço para a segunda dose."
+		tutorial_bubble.present("two_doses", "Ensaio de duas doses", hint, Rect2(570,180,315,112), mixture_meter.get_global_rect())
 	elif absf(slider_a_val - 75.0) > ratio_tolerance:
 		tutorial_bubble.present("mixture", "5/8  Calcule a mistura", "3 de 4 partes = 75% de A. E aumenta e Q diminui.", Rect2(575,175,300,108), slider_a.get_global_rect())
 	elif not is_pump_on:
@@ -340,7 +352,15 @@ func refresh_instruments() -> void:
 	else:
 		pump_btn.text = "Bomba em espera"
 	flow_button.text = "Treino • vazão assistida" if training else ("Vazão fina   [V]" if fine_flow else "Vazão rápida   [V]")
-	flow_button.disabled = training or current_state == ShipState.DEPARTING
+	flow_button.disabled = current_state == ShipState.DEPARTING
+	if training:
+		flow_button.disabled = not connected_hose or is_pump_on or current_volume > 0.0
+		if connected_hose:
+			flow_button.text = "Voltar ao treino guiado [V]" if two_dose_training else "Experimentar duas doses [V]"
+			if flow_button.disabled:
+				flow_button.text = "Treino • vazão assistida"
+	$CanvasLayer/ValvePanel/RatioFeedbackLabel.visible = not two_dose_training
+	mixture_meter.update_readings(slider_a_val, delivered_a_percent(), current_volume, effective_flow(), training or GameManager.upgrade_helper_hud)
 	if current_state == ShipState.DEPARTING:
 		action_hint.text = ""
 	elif at_dock and service_pending():
@@ -366,9 +386,16 @@ func refresh_instruments() -> void:
 func toggle_flow() -> void:
 	if gate in ["forecast", "closed"]:
 		return
-	if gameplay_paused or bench.visible or report_open or training or current_state == ShipState.DEPARTING:
+	if gameplay_paused or bench.visible or service.visible or report_open or current_state == ShipState.DEPARTING:
 		return
-	fine_flow = not fine_flow
+	if training:
+		if not connected_hose or is_pump_on or current_volume > 0.0:
+			return
+		two_dose_training = not two_dose_training
+		training_retry = ""
+		tutorial_prompt()
+	else:
+		fine_flow = not fine_flow
 	refresh_instruments()
 	remember_service()
 
@@ -504,9 +531,13 @@ func _on_pump_pressed() -> void:
 	if not is_pump_on and not connected_hose:
 		aria_talk("Trave o bico na entrada da nave com F antes de ligar a bomba." if hose_state == Hose.HELD else "Retire o bico da bomba e leve a mangueira até a nave.")
 		return
-	if training and not is_pump_on and absf(slider_a_val - 75.0) > ratio_tolerance:
-		tutorial_prompt()
-		return
+	if training and not is_pump_on:
+		var requested := 75.0
+		if two_dose_training:
+			requested = 50.0 if current_volume < target_volume / 2.0 else 100.0
+		if absf(slider_a_val - requested) > (0.0 if two_dose_training else ratio_tolerance):
+			tutorial_prompt()
+			return
 	if not is_pump_on:
 		training_retry = ""
 	super._on_pump_pressed()
@@ -519,6 +550,7 @@ func validate_refuel() -> void:
 			return
 		if not ratio_within_tolerance(delivered_a_percent() - 75.0):
 			training_retry = "Entraram %.1f%% de A. Ajuste para 75%% e ligue a bomba para repetir sem penalidade." % delivered_a_percent()
+			two_dose_training = false
 			current_volume = 0.0
 			delivered_a_volume = 0.0
 			tank_progress.value = 0.0
@@ -579,7 +611,7 @@ func remember_service() -> void:
 		"service_phase": service_phase, "service_dose": service_dose,
 		"gate": gate, "gate_age": gate_age,
 		"grit": dust_zones, "collar": collar, "weather_age": weather_age,
-		"repair": repaired, "fine": fine_flow, "elite": special_contract, "elapsed": service_clock
+		"two_doses": two_dose_training, "repair": repaired, "fine": fine_flow, "elite": special_contract, "elapsed": service_clock
 	}
 	GameManager.save_game()
 
@@ -646,6 +678,7 @@ func restore_service(data: Dictionary) -> void:
 	dust_zones = int(data.get("grit",7 if gate == "exposed" and not repaired else dust_zones)) & 7
 	collar = clampi(int(data.get("collar",0 if repaired else collar)),-3,3)
 	weather_age = maxf(0.0,float(data.get("weather_age", data.elapsed)))
+	two_dose_training = training and data.get("two_doses", false)
 	fine_flow = data.fine
 	special_contract = data.elite
 	service_clock = data.elapsed
@@ -758,6 +791,11 @@ func _draw() -> void:
 func rack_grip() -> Vector2:
 	return COUPLING + hose.Pump.HOLSTER
 
+func effective_flow() -> float:
+	if not is_pump_on or not connected_hose or (training and current_volume >= target_volume):
+		return 0.0
+	return GameManager.get_flow_rate() * flow_factor
+
 func refresh_hose(delta: float) -> void:
 	var docked: bool = current_state in [ShipState.WAITING,ShipState.REFUELING]
 	var hull: Vector2 = ship_visual.to_global(Vector2(0,22)) if is_instance_valid(ship_visual) else ship_pos+Vector2(0,22)
@@ -778,7 +816,8 @@ func refresh_hose(delta: float) -> void:
 			angle = lerp_angle(return_angle,angle,t)
 			if reel_progress >= 1.0:
 				hose_state = Hose.STOWED
-	var flow := GameManager.get_flow_rate()*flow_factor if is_pump_on and connected_hose else 0.0
+	var flow := effective_flow()
+	SoundManager.set_pump_flow(flow)
 	hose.update_hose(grip,angle,hose_state == Hose.HELD,connected_hose,hose_state == Hose.HELD,current_volume,flow,fuel_color,delta)
 
 func ship_depart() -> void:
