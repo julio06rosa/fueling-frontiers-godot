@@ -739,7 +739,9 @@ func restore_service(data: Dictionary) -> void:
 	service_phase = clampi(int(data.get("service_phase", 0)), 0, service.Phase.READY)
 	service_dose = clampi(int(data.get("service_dose", 1)), 1, 12)
 	choosing_landing = data.get("choosing", false)
-	configure_role(data.get("role", role))
+	# Saves anteriores ao radar usavam a classe definida pela escala do turno.
+	var legacy_role: String = "Treinamento" if training else CLASSES[(GameManager.shift_served + GameManager.shift_number - 1) % CLASSES.size()]
+	configure_role(data.get("role", legacy_role))
 	ship_name = data.name
 	ship_origin = data.origin
 	comp_a_name = data.a

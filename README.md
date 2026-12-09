@@ -1,6 +1,6 @@
 # Fueling Frontiers: Mars Station
 
-**Versão de teste do radar e da passagem de turno.** Para jogar esta versão, importe o `project.godot` desta branch na Godot 4.6.1 e pressione **F5**. O teste usa seu próprio salvamento. O download da versão 0.13.1 para Windows, mais abaixo, corresponde à edição oficial.
+**Para jogar com o radar e a passagem de turno**, abra o projeto desta branch na Godot 4.6.1 e pressione **F5**. O ZIP da versão 0.13.1 disponível abaixo é anterior a essas melhorias.
 
 Depois do treino e do primeiro contrato, o radar oferece dois pousos. Use **1** para autorizar o cargueiro ou **2** para autorizar o resgate. Enquanto a doca atende a nave escolhida, a outra consome sua janela em órbita. Se o prazo acabar, o piloto segue para a base de reserva. Durante o abastecimento, o manifesto estima quanto tempo falta para entregar o volume solicitado. O relatório do turno registra as grades do filtro que precisam de limpeza e a situação da fila.
 
